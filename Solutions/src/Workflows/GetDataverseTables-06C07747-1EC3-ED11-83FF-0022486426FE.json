@@ -1,0 +1,775 @@
+{
+  "properties": {
+    "connectionReferences": {
+      "shared_commondataserviceforapps": {
+        "runtimeSource": "embedded",
+        "connection": {
+          "connectionReferenceLogicalName": "ya_shareddataverse_gettables"
+        },
+        "api": {
+          "name": "shared_commondataserviceforapps"
+        }
+      },
+      "shared_powerappsforappmakers": {
+        "runtimeSource": "embedded",
+        "connection": {
+          "connectionReferenceLogicalName": "ya_sharedpowerappsformakers_gettables"
+        },
+        "api": {
+          "name": "shared_powerappsforappmakers"
+        }
+      },
+      "shared_office365": {
+        "runtimeSource": "embedded",
+        "connection": {
+          "connectionReferenceLogicalName": "ya_sharedoffice365_gettables"
+        },
+        "api": {
+          "name": "shared_office365"
+        }
+      }
+    },
+    "definition": {
+      "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+      "contentVersion": "1.0.0.0",
+      "parameters": {
+        "$connections": {
+          "defaultValue": {},
+          "type": "Object"
+        },
+        "$authentication": {
+          "defaultValue": {},
+          "type": "SecureObject"
+        },
+        "GetDataverseTables 管理者のメール (ya_gettables_adminmail)": {
+          "defaultValue": "なし",
+          "type": "String",
+          "metadata": {
+            "schemaName": "ya_gettables_adminmail",
+            "description": "GetDataverseTables のフローが失敗したときの通知の宛先。「なし」にすると通知しない"
+          }
+        }
+      },
+      "triggers": {
+        "manual": {
+          "type": "Request",
+          "kind": "PowerAppV2",
+          "inputs": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "title": "Environment",
+                  "type": "string",
+                  "x-ms-dynamically-added": true,
+                  "description": "環境の URL、ID、または表示名 (省略可)。省略すると、このフローがある環境を使う",
+                  "x-ms-content-hint": "TEXT"
+                },
+                "text_1": {
+                  "title": "Prefix",
+                  "type": "string",
+                  "x-ms-dynamically-added": true,
+                  "description": "論理名の接頭辞 (省略可)。例: ya_",
+                  "x-ms-content-hint": "TEXT"
+                },
+                "boolean": {
+                  "title": "CustomOnly",
+                  "type": "boolean",
+                  "x-ms-dynamically-added": true,
+                  "description": "標準のテーブルを除く (省略可)",
+                  "x-ms-content-hint": "BOOLEAN"
+                }
+              },
+              "required": []
+            }
+          }
+        }
+      },
+      "actions": {
+        "テーブルの一覧": {
+          "runAfter": {},
+          "type": "Scope",
+          "actions": {
+            "環境の入力": {
+              "runAfter": {},
+              "type": "Compose",
+              "inputs": "@trim(coalesce(triggerBody()?['text'], ''))"
+            },
+            "テーブルの定義の名前": {
+              "runAfter": {},
+              "type": "Compose",
+              "inputs": "EntityDefinitions",
+              "description": "「行を一覧にする」に直接書くと保存できないため、ここで指定する"
+            },
+            "環境を探す": {
+              "runAfter": {
+                "環境の入力": [
+                  "Succeeded"
+                ]
+              },
+              "type": "If",
+              "description": "ID か表示名のときは、環境の一覧から URL を調べる",
+              "expression": {
+                "equals": [
+                  "@or(empty(outputs('環境の入力')), startsWith(toLower(outputs('環境の入力')), 'https://'))",
+                  true
+                ]
+              },
+              "actions": {},
+              "else": {
+                "actions": {
+                  "環境を取得する": {
+                    "runAfter": {},
+                    "type": "OpenApiConnection",
+                    "inputs": {
+                      "host": {
+                        "connectionName": "shared_powerappsforappmakers",
+                        "operationId": "Get-Environments",
+                        "apiId": "/providers/Microsoft.PowerApps/apis/shared_powerappsforappmakers"
+                      },
+                      "parameters": {
+                        "api-version": "2016-11-01",
+                        "$top": 250
+                      },
+                      "authentication": {
+                        "type": "Raw",
+                        "value": "@json(decodeBase64(triggerOutputs().headers['X-MS-APIM-Tokens']))['$ConnectionKey']"
+                      }
+                    }
+                  },
+                  "一致する環境": {
+                    "runAfter": {
+                      "環境を取得する": [
+                        "Succeeded"
+                      ]
+                    },
+                    "type": "Query",
+                    "inputs": {
+                      "from": "@outputs('環境を取得する')?['body/value']",
+                      "where": "@or(equals(item()?['name'], outputs('環境の入力')), equals(item()?['properties']?['displayName'], outputs('環境の入力')))"
+                    }
+                  },
+                  "環境がないとき": {
+                    "runAfter": {
+                      "一致する環境": [
+                        "Succeeded"
+                      ]
+                    },
+                    "type": "If",
+                    "expression": {
+                      "equals": [
+                        "@length(body('一致する環境'))",
+                        0
+                      ]
+                    },
+                    "actions": {
+                      "環境なしを応答する": {
+                        "runAfter": {},
+                        "type": "Response",
+                        "kind": "PowerApp",
+                        "inputs": {
+                          "statusCode": 400,
+                          "body": {
+                            "tables": "[]",
+                            "csv": "",
+                            "count": 0,
+                            "message": "環境が見つかりません。環境の URL、ID、表示名のどれかを指定してください。"
+                          },
+                          "schema": {
+                            "type": "object",
+                            "properties": {
+                              "tables": {
+                                "title": "tables",
+                                "x-ms-dynamically-added": true,
+                                "type": "string"
+                              },
+                              "csv": {
+                                "title": "csv",
+                                "x-ms-dynamically-added": true,
+                                "type": "string"
+                              },
+                              "count": {
+                                "title": "count",
+                                "x-ms-dynamically-added": true,
+                                "type": "number"
+                              },
+                              "message": {
+                                "title": "message",
+                                "x-ms-dynamically-added": true,
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "環境なしの通知先の確認": {
+                        "runAfter": {
+                          "環境なしを応答する": [
+                            "Succeeded",
+                            "Failed"
+                          ]
+                        },
+                        "type": "If",
+                        "expression": {
+                          "contains": [
+                            "@parameters('GetDataverseTables 管理者のメール (ya_gettables_adminmail)')",
+                            "@@"
+                          ]
+                        },
+                        "actions": {
+                          "環境なしを管理者に通知する": {
+                            "runAfter": {},
+                            "type": "OpenApiConnection",
+                            "inputs": {
+                              "host": {
+                                "connectionName": "shared_office365",
+                                "operationId": "SendEmailV2",
+                                "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                              },
+                              "parameters": {
+                                "emailMessage/To": "@parameters('GetDataverseTables 管理者のメール (ya_gettables_adminmail)')",
+                                "emailMessage/Subject": "[GetDataverseTables] フローが失敗しました",
+                                "emailMessage/Body": "<p>フロー「GetDataverseTables」の実行に失敗しました。</p><p>環境が見つかりません。環境の URL、ID、表示名のどれかを指定してください。</p><p><a href=\"https://make.powerautomate.com/environments/@{workflow()?['tags']?['environmentName']}/flows/@{workflow()?['name']}/runs/@{workflow()?['run']?['name']}\">実行の詳細</a></p>"
+                              },
+                              "authentication": {
+                                "type": "Raw",
+                                "value": "@json(decodeBase64(triggerOutputs().headers['X-MS-APIM-Tokens']))['$ConnectionKey']"
+                              }
+                            }
+                          }
+                        },
+                        "else": {
+                          "actions": {}
+                        }
+                      },
+                      "環境なしで終了する": {
+                        "runAfter": {
+                          "環境なしの通知先の確認": [
+                            "Succeeded",
+                            "Failed",
+                            "Skipped",
+                            "TimedOut"
+                          ]
+                        },
+                        "type": "Terminate",
+                        "inputs": {
+                          "runStatus": "Failed",
+                          "runError": {
+                            "message": "環境が見つかりません。環境の URL、ID、表示名のどれかを指定してください。"
+                          }
+                        }
+                      }
+                    },
+                    "else": {
+                      "actions": {}
+                    }
+                  },
+                  "環境が複数あるとき": {
+                    "runAfter": {
+                      "環境がないとき": [
+                        "Succeeded"
+                      ]
+                    },
+                    "type": "If",
+                    "expression": {
+                      "greater": [
+                        "@length(body('一致する環境'))",
+                        1
+                      ]
+                    },
+                    "actions": {
+                      "環境の重複を応答する": {
+                        "runAfter": {},
+                        "type": "Response",
+                        "kind": "PowerApp",
+                        "inputs": {
+                          "statusCode": 400,
+                          "body": {
+                            "tables": "[]",
+                            "csv": "",
+                            "count": 0,
+                            "message": "同じ表示名の環境が複数あります。環境の ID か URL を指定してください。"
+                          },
+                          "schema": {
+                            "type": "object",
+                            "properties": {
+                              "tables": {
+                                "title": "tables",
+                                "x-ms-dynamically-added": true,
+                                "type": "string"
+                              },
+                              "csv": {
+                                "title": "csv",
+                                "x-ms-dynamically-added": true,
+                                "type": "string"
+                              },
+                              "count": {
+                                "title": "count",
+                                "x-ms-dynamically-added": true,
+                                "type": "number"
+                              },
+                              "message": {
+                                "title": "message",
+                                "x-ms-dynamically-added": true,
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "環境の重複の通知先の確認": {
+                        "runAfter": {
+                          "環境の重複を応答する": [
+                            "Succeeded",
+                            "Failed"
+                          ]
+                        },
+                        "type": "If",
+                        "expression": {
+                          "contains": [
+                            "@parameters('GetDataverseTables 管理者のメール (ya_gettables_adminmail)')",
+                            "@@"
+                          ]
+                        },
+                        "actions": {
+                          "環境の重複を管理者に通知する": {
+                            "runAfter": {},
+                            "type": "OpenApiConnection",
+                            "inputs": {
+                              "host": {
+                                "connectionName": "shared_office365",
+                                "operationId": "SendEmailV2",
+                                "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                              },
+                              "parameters": {
+                                "emailMessage/To": "@parameters('GetDataverseTables 管理者のメール (ya_gettables_adminmail)')",
+                                "emailMessage/Subject": "[GetDataverseTables] フローが失敗しました",
+                                "emailMessage/Body": "<p>フロー「GetDataverseTables」の実行に失敗しました。</p><p>同じ表示名の環境が複数あります。環境の ID か URL を指定してください。</p><p><a href=\"https://make.powerautomate.com/environments/@{workflow()?['tags']?['environmentName']}/flows/@{workflow()?['name']}/runs/@{workflow()?['run']?['name']}\">実行の詳細</a></p>"
+                              },
+                              "authentication": {
+                                "type": "Raw",
+                                "value": "@json(decodeBase64(triggerOutputs().headers['X-MS-APIM-Tokens']))['$ConnectionKey']"
+                              }
+                            }
+                          }
+                        },
+                        "else": {
+                          "actions": {}
+                        }
+                      },
+                      "環境の重複で終了する": {
+                        "runAfter": {
+                          "環境の重複の通知先の確認": [
+                            "Succeeded",
+                            "Failed",
+                            "Skipped",
+                            "TimedOut"
+                          ]
+                        },
+                        "type": "Terminate",
+                        "inputs": {
+                          "runStatus": "Failed",
+                          "runError": {
+                            "message": "同じ表示名の環境が複数あります。環境の ID か URL を指定してください。"
+                          }
+                        }
+                      }
+                    },
+                    "else": {
+                      "actions": {}
+                    }
+                  },
+                  "Dataverse がないとき": {
+                    "runAfter": {
+                      "環境が複数あるとき": [
+                        "Succeeded"
+                      ]
+                    },
+                    "type": "If",
+                    "expression": {
+                      "equals": [
+                        "@empty(first(body('一致する環境'))?['properties']?['linkedEnvironmentMetadata']?['instanceUrl'])",
+                        true
+                      ]
+                    },
+                    "actions": {
+                      "データベースなしを応答する": {
+                        "runAfter": {},
+                        "type": "Response",
+                        "kind": "PowerApp",
+                        "inputs": {
+                          "statusCode": 400,
+                          "body": {
+                            "tables": "[]",
+                            "csv": "",
+                            "count": 0,
+                            "message": "この環境には Dataverse のデータベースがありません。"
+                          },
+                          "schema": {
+                            "type": "object",
+                            "properties": {
+                              "tables": {
+                                "title": "tables",
+                                "x-ms-dynamically-added": true,
+                                "type": "string"
+                              },
+                              "csv": {
+                                "title": "csv",
+                                "x-ms-dynamically-added": true,
+                                "type": "string"
+                              },
+                              "count": {
+                                "title": "count",
+                                "x-ms-dynamically-added": true,
+                                "type": "number"
+                              },
+                              "message": {
+                                "title": "message",
+                                "x-ms-dynamically-added": true,
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "データベースなしの通知先の確認": {
+                        "runAfter": {
+                          "データベースなしを応答する": [
+                            "Succeeded",
+                            "Failed"
+                          ]
+                        },
+                        "type": "If",
+                        "expression": {
+                          "contains": [
+                            "@parameters('GetDataverseTables 管理者のメール (ya_gettables_adminmail)')",
+                            "@@"
+                          ]
+                        },
+                        "actions": {
+                          "データベースなしを管理者に通知する": {
+                            "runAfter": {},
+                            "type": "OpenApiConnection",
+                            "inputs": {
+                              "host": {
+                                "connectionName": "shared_office365",
+                                "operationId": "SendEmailV2",
+                                "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                              },
+                              "parameters": {
+                                "emailMessage/To": "@parameters('GetDataverseTables 管理者のメール (ya_gettables_adminmail)')",
+                                "emailMessage/Subject": "[GetDataverseTables] フローが失敗しました",
+                                "emailMessage/Body": "<p>フロー「GetDataverseTables」の実行に失敗しました。</p><p>この環境には Dataverse のデータベースがありません。</p><p><a href=\"https://make.powerautomate.com/environments/@{workflow()?['tags']?['environmentName']}/flows/@{workflow()?['name']}/runs/@{workflow()?['run']?['name']}\">実行の詳細</a></p>"
+                              },
+                              "authentication": {
+                                "type": "Raw",
+                                "value": "@json(decodeBase64(triggerOutputs().headers['X-MS-APIM-Tokens']))['$ConnectionKey']"
+                              }
+                            }
+                          }
+                        },
+                        "else": {
+                          "actions": {}
+                        }
+                      },
+                      "データベースなしで終了する": {
+                        "runAfter": {
+                          "データベースなしの通知先の確認": [
+                            "Succeeded",
+                            "Failed",
+                            "Skipped",
+                            "TimedOut"
+                          ]
+                        },
+                        "type": "Terminate",
+                        "inputs": {
+                          "runStatus": "Failed",
+                          "runError": {
+                            "message": "この環境には Dataverse のデータベースがありません。"
+                          }
+                        }
+                      }
+                    },
+                    "else": {
+                      "actions": {}
+                    }
+                  }
+                }
+              }
+            },
+            "環境の_URL": {
+              "runAfter": {
+                "環境を探す": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Compose",
+              "inputs": "@if(empty(outputs('環境の入力')), '', if(startsWith(toLower(outputs('環境の入力')), 'https://'), uriHost(outputs('環境の入力')), uriHost(first(body('一致する環境'))?['properties']?['linkedEnvironmentMetadata']?['instanceUrl'])))"
+            },
+            "テーブルの定義を取得する": {
+              "runAfter": {
+                "環境の_URL": [
+                  "Succeeded"
+                ],
+                "テーブルの定義の名前": [
+                  "Succeeded"
+                ]
+              },
+              "type": "If",
+              "expression": {
+                "equals": [
+                  "@empty(outputs('環境の_URL'))",
+                  true
+                ]
+              },
+              "actions": {
+                "この環境のテーブル": {
+                  "runAfter": {},
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_commondataserviceforapps",
+                      "operationId": "ListRecords",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                    },
+                    "parameters": {
+                      "entityName": "@outputs('テーブルの定義の名前')",
+                      "$select": "LogicalName,SchemaName,DisplayName,EntitySetName,TableType,IsCustomEntity,IsManaged",
+                      "$filter": "@if(equals(triggerBody()?['boolean'], true), 'IsIntersect eq false and IsCustomEntity eq true', 'IsIntersect eq false')"
+                    },
+                    "authentication": {
+                      "type": "Raw",
+                      "value": "@json(decodeBase64(triggerOutputs().headers['X-MS-APIM-Tokens']))['$ConnectionKey']"
+                    }
+                  }
+                }
+              },
+              "else": {
+                "actions": {
+                  "指定した環境のテーブル": {
+                    "runAfter": {},
+                    "type": "OpenApiConnection",
+                    "inputs": {
+                      "host": {
+                        "connectionName": "shared_commondataserviceforapps",
+                        "operationId": "ListRecordsWithOrganization",
+                        "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                      },
+                      "parameters": {
+                        "organization": "@concat('https://', outputs('環境の_URL'))",
+                        "entityName": "@outputs('テーブルの定義の名前')",
+                        "$select": "LogicalName,SchemaName,DisplayName,EntitySetName,TableType,IsCustomEntity,IsManaged",
+                        "$filter": "@if(equals(triggerBody()?['boolean'], true), 'IsIntersect eq false and IsCustomEntity eq true', 'IsIntersect eq false')"
+                      },
+                      "authentication": {
+                        "type": "Raw",
+                        "value": "@json(decodeBase64(triggerOutputs().headers['X-MS-APIM-Tokens']))['$ConnectionKey']"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "接頭辞で絞り込む": {
+              "runAfter": {
+                "テーブルの定義を取得する": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Query",
+              "description": "接頭辞を省略したときは、すべてのテーブルを残す",
+              "inputs": {
+                "from": "@coalesce(outputs('この環境のテーブル')?['body/value'], outputs('指定した環境のテーブル')?['body/value'])",
+                "where": "@startsWith(item()?['LogicalName'], toLower(trim(coalesce(triggerBody()?['text_1'], ''))))"
+              }
+            },
+            "必要な列を選択する": {
+              "runAfter": {
+                "接頭辞で絞り込む": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Select",
+              "inputs": {
+                "from": "@body('接頭辞で絞り込む')",
+                "select": {
+                  "displayname": "@coalesce(item()?['DisplayName']?['UserLocalizedLabel']?['Label'], '')",
+                  "logicalname": "@item()?['LogicalName']",
+                  "schemaname": "@item()?['SchemaName']",
+                  "entitysetname": "@item()?['EntitySetName']",
+                  "tabletype": "@item()?['TableType']",
+                  "iscustom": "@item()?['IsCustomEntity']",
+                  "ismanaged": "@item()?['IsManaged']"
+                }
+              }
+            },
+            "CSV_テーブルの作成": {
+              "runAfter": {
+                "必要な列を選択する": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Table",
+              "inputs": {
+                "from": "@body('必要な列を選択する')",
+                "format": "CSV"
+              }
+            }
+          }
+        },
+        "PowerApp_または_Flow_に応答する": {
+          "runAfter": {
+            "テーブルの一覧": [
+              "Succeeded"
+            ]
+          },
+          "type": "Response",
+          "kind": "PowerApp",
+          "inputs": {
+            "statusCode": 200,
+            "body": {
+              "tables": "@{string(body('必要な列を選択する'))}",
+              "csv": "@{body('CSV_テーブルの作成')}",
+              "count": "@length(body('必要な列を選択する'))",
+              "message": ""
+            },
+            "schema": {
+              "type": "object",
+              "properties": {
+                "tables": {
+                  "title": "tables",
+                  "x-ms-dynamically-added": true,
+                  "type": "string"
+                },
+                "csv": {
+                  "title": "csv",
+                  "x-ms-dynamically-added": true,
+                  "type": "string"
+                },
+                "count": {
+                  "title": "count",
+                  "x-ms-dynamically-added": true,
+                  "type": "number"
+                },
+                "message": {
+                  "title": "message",
+                  "x-ms-dynamically-added": true,
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "失敗したときの処理": {
+          "runAfter": {
+            "テーブルの一覧": [
+              "Failed",
+              "TimedOut"
+            ]
+          },
+          "type": "Scope",
+          "actions": {
+            "失敗を応答する": {
+              "runAfter": {},
+              "type": "Response",
+              "kind": "PowerApp",
+              "inputs": {
+                "statusCode": 400,
+                "body": {
+                  "tables": "[]",
+                  "csv": "",
+                  "count": 0,
+                  "message": "テーブルの一覧を取得できませんでした。環境へのアクセス権と接続を確認してください。"
+                },
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "tables": {
+                      "title": "tables",
+                      "x-ms-dynamically-added": true,
+                      "type": "string"
+                    },
+                    "csv": {
+                      "title": "csv",
+                      "x-ms-dynamically-added": true,
+                      "type": "string"
+                    },
+                    "count": {
+                      "title": "count",
+                      "x-ms-dynamically-added": true,
+                      "type": "number"
+                    },
+                    "message": {
+                      "title": "message",
+                      "x-ms-dynamically-added": true,
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "失敗の通知先の確認": {
+              "runAfter": {
+                "失敗を応答する": [
+                  "Succeeded",
+                  "Failed"
+                ]
+              },
+              "type": "If",
+              "expression": {
+                "contains": [
+                  "@parameters('GetDataverseTables 管理者のメール (ya_gettables_adminmail)')",
+                  "@@"
+                ]
+              },
+              "actions": {
+                "失敗を管理者に通知する": {
+                  "runAfter": {},
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_office365",
+                      "operationId": "SendEmailV2",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                    },
+                    "parameters": {
+                      "emailMessage/To": "@parameters('GetDataverseTables 管理者のメール (ya_gettables_adminmail)')",
+                      "emailMessage/Subject": "[GetDataverseTables] フローが失敗しました",
+                      "emailMessage/Body": "<p>フロー「GetDataverseTables」の実行に失敗しました。</p><p>テーブルの一覧を取得できませんでした。環境へのアクセス権と接続を確認してください。</p><p><a href=\"https://make.powerautomate.com/environments/@{workflow()?['tags']?['environmentName']}/flows/@{workflow()?['name']}/runs/@{workflow()?['run']?['name']}\">実行の詳細</a></p>"
+                    },
+                    "authentication": {
+                      "type": "Raw",
+                      "value": "@json(decodeBase64(triggerOutputs().headers['X-MS-APIM-Tokens']))['$ConnectionKey']"
+                    }
+                  }
+                }
+              },
+              "else": {
+                "actions": {}
+              }
+            },
+            "失敗で終了する": {
+              "runAfter": {
+                "失敗の通知先の確認": [
+                  "Succeeded",
+                  "Failed",
+                  "Skipped",
+                  "TimedOut"
+                ]
+              },
+              "type": "Terminate",
+              "inputs": {
+                "runStatus": "Failed",
+                "runError": {
+                  "message": "テーブルの一覧を取得できませんでした。環境へのアクセス権と接続を確認してください。"
+                }
+              }
+            }
+          }
+        }
+      },
+      "outputs": {}
+    }
+  },
+  "schemaVersion": "1.0.0.0"
+}
